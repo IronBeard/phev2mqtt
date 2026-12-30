@@ -24,8 +24,9 @@ const (
 	CmdInMy14StartReq   = 0x4e
 	CmdOutMy14StartResp = 0xe4
 
-	CmdInBadEncoding = 0xbb
-	CmdInUnkn3       = 0xcc
+	CmdInBadEncoding   = 0xbb
+	CmdInDecodeFailure = 0xcc
+	CmdInUnkn3          = CmdInDecodeFailure
 
 	CmdInStartResp      = 0x2f
 	CmdOutStartSendMy18 = 0xf2
@@ -56,6 +57,8 @@ var messageStr = map[byte]string{
 	0x4e: "StartReq14",
 	0xe6: "StartResp24",
 	0x6e: "StartReq24",
+	0xbb: "BadEncoding",
+	0xcc: "DecodeFailure",
 }
 
 type PhevMessage struct {
@@ -120,7 +123,16 @@ func (p *PhevMessage) ShortForm() string {
 		return fmt.Sprintf("START SEND14  (orig %s)", hex.EncodeToString(p.Original))
 
 	case CmdInBadEncoding:
+		if len(p.Data) == 0 {
+			return "BAD ENCODING"
+		}
 		return fmt.Sprintf("BAD ENCODING  (exp: 0x%02x)", p.Data[0])
+
+	case CmdInDecodeFailure:
+		if len(p.Data) == 0 {
+			return fmt.Sprintf("DECODE FAILURE (type: 0x%02x)", p.Register)
+		}
+		return fmt.Sprintf("DECODE FAILURE (type: 0x%02x key: 0x%02x)", p.Register, p.Data[0])
 
 	default:
 		return p.String()
@@ -175,7 +187,14 @@ func (p *PhevMessage) DecodeFromBytes(data []byte, key *SecurityKey) error {
 	p.Original = data
 	switch p.Type {
 	case CmdInMy24StartReq, CmdInMy18StartReq, CmdInMy14StartReq:
-		key.Update(p.OriginalXored)
+		// An ACK is the vehicle response to our rekey request, not a new key init.
+		if p.Ack == Request {
+			key.Update(p.OriginalXored)
+		}
+	case CmdInBadEncoding:
+		if len(p.Data) > 0 {
+			key.Resync(p.Data[0])
+		}
 	case CmdInResp:
 		key.RKey(true)
 	case CmdOutSend:
@@ -921,6 +940,17 @@ func (r *RegisterWIFISSID) Register() byte {
 
 func NewPingRequestMessage(id byte) *PhevMessage {
 	return NewMessage(CmdOutPingReq, id, false, []byte{0x0})
+}
+
+// NewRekeyRequestMessage asks the vehicle to issue a fresh security initialisation
+// packet. startResponse is the unencrypted response type for the vehicle model year.
+func NewRekeyRequestMessage(startResponse byte) *PhevMessage {
+	return &PhevMessage{
+		Type: startResponse,
+		Register: 0x1,
+		Ack: Request,
+		Data: []byte{0x0},
+	}
 }
 
 func NewPingResponseMessage(id byte) *PhevMessage {
