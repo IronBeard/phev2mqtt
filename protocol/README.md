@@ -234,7 +234,7 @@ traffic. An encrypted register update (`0xf6`) or ping (`0xf3`) that happens to 
 with that byte can therefore be discarded without advancing the vehicle's receive
 key. The client must request a new key before sending such a packet. The request
 uses the unencrypted start-response type for the vehicle's model year (`0xe6`,
-`0xe5`, or `0xe4]) with ACK set to zero and register `0x01`. The vehicle
+`0xe5`, or `0xe4`) with ACK set to zero and register `0x01`. The vehicle
 acknowledges the request, then sends a fresh security initialisation packet.
 
 When the vehicle reports a `0xbb` bad-encoding packet, its data byte is the next
