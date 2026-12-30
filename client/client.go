@@ -332,8 +332,10 @@ func (c *Client) manage(ml *Listener) {
 			}
 		case protocol.CmdInMy24StartReq:
 			if m.Ack != protocol.Request {
-				break // Vehicle acknowledging a rekey request.
+				log.Debugf("vehicle acknowledged rekey request (type 0x%02x)", m.Type)
+				break
 			}
+			log.Debug("vehicle sent fresh MY24 security initialisation")
 			c.ModelYear = ModelYear24
 			if err := c.SendMessage(&protocol.PhevMessage{
 				Type:     protocol.CmdOutMy24StartResp,
@@ -350,6 +352,7 @@ func (c *Client) manage(ml *Listener) {
 			if m.Ack != protocol.Request {
 				break // Vehicle acknowledging a rekey request.
 			}
+			log.Debug("vehicle sent fresh MY18 security initialisation")
 			c.ModelYear = ModelYear18
 			if err := c.SendMessage(&protocol.PhevMessage{
 				Type:     protocol.CmdOutMy18StartResp,
@@ -366,6 +369,7 @@ func (c *Client) manage(ml *Listener) {
 			if m.Ack != protocol.Request {
 				break // Vehicle acknowledging a rekey request.
 			}
+			log.Debug("vehicle sent fresh MY14 security initialisation")
 			c.ModelYear = ModelYear14
 			if err := c.SendMessage(&protocol.PhevMessage{
 				Type:     protocol.CmdOutMy14StartResp,
@@ -437,7 +441,7 @@ func (c *Client) writer() {
 	rekeyFailed := false
 
 	rekey := func(reason string) error {
-		log.WithField("reason", reason).Info("requesting vehicle rekey")
+		log.WithField("reason", reason).Debug("requesting vehicle rekey")
 		rekeyDeadline = time.After(rekeyTimeout)
 		return c.write(protocol.NewRekeyRequestMessage(startResponse))
 	}
@@ -476,7 +480,7 @@ func (c *Client) writer() {
 			log.Debug("%PHEV_TCP_WRITER_CLOSE%")
 			return
 		case <-rekeyDeadline:
-			log.Warn("vehicle did not respond to rekey request; will rely on bad-encoding resynchronisation until next handshake")
+			log.Debug("rekey handshake timed out; enabling bad-encoding resynchronisation")
 			rekeyDeadline = nil
 			rekeyFailed = true
 		case msg, ok := <-c.Send:
@@ -491,6 +495,7 @@ func (c *Client) writer() {
 					return
 				}
 				startResponse = msg.Type
+				log.Debugf("sent vehicle start response 0x%02x; rekey handshake complete", msg.Type)
 				rekeyDeadline = nil
 				rekeyFailed = false
 			default:
