@@ -161,3 +161,22 @@ func TestValidateAndDecodeMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestSecurityKeyResync(t *testing.T) {
+	key := &SecurityKey{}
+	key.Update(mustDecodeHex(t, "5e0c0001b637cfe9a5158b6901bf"))
+	want := key.keyMap[5]
+	key.Resync(want)
+	if got := key.SKey(false); got != want {
+		t.Fatalf("SKey() after Resync() = %02x, want %02x", got, want)
+	}
+}
+
+func mustDecodeHex(t *testing.T, value string) []byte {
+	t.Helper()
+	data, err := hex.DecodeString(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
