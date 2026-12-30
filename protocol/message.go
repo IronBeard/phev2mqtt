@@ -189,7 +189,10 @@ func (p *PhevMessage) DecodeFromBytes(data []byte, key *SecurityKey) error {
 	case CmdInMy24StartReq, CmdInMy18StartReq, CmdInMy14StartReq:
 		// An ACK is the vehicle response to our rekey request, not a new key init.
 		if p.Ack == Request {
+			log.Debugf("received fresh vehicle security initialisation (type 0x%02x)", p.Type)
 			key.Update(p.OriginalXored)
+		} else {
+			log.Debugf("received vehicle rekey acknowledgement (type 0x%02x)", p.Type)
 		}
 	case CmdInBadEncoding:
 		if len(p.Data) > 0 {
