@@ -306,6 +306,14 @@ func (c *Client) pinger() {
 	}
 }
 
+// signalStarted notifies Start without blocking if a later rekey occurs after startup.
+func (c *Client) signalStarted() {
+	select {
+	case c.started <- struct{}{}:
+	default:
+	}
+}
+
 // manages the connection, handling control messages.
 func (c *Client) manage(ml *Listener) {
 	defer close(c.started)
@@ -337,7 +345,7 @@ func (c *Client) manage(ml *Listener) {
 				return
 			}
 			log.Debug("%%PHEV_START24_RECV%%")
-			c.started <- struct{}{}
+			c.signalStarted()
 		case protocol.CmdInMy18StartReq:
 			if m.Ack != protocol.Request {
 				break // Vehicle acknowledging a rekey request.
@@ -353,7 +361,7 @@ func (c *Client) manage(ml *Listener) {
 				return
 			}
 			log.Debug("%%PHEV_START18_RECV%%")
-			c.started <- struct{}{}
+			c.signalStarted()
 		case protocol.CmdInMy14StartReq:
 			if m.Ack != protocol.Request {
 				break // Vehicle acknowledging a rekey request.
@@ -369,7 +377,7 @@ func (c *Client) manage(ml *Listener) {
 				return
 			}
 			log.Debug("%%PHEV_START14_RECV%%")
-			c.started <- struct{}{}
+			c.signalStarted()
 		}
 	}
 }
