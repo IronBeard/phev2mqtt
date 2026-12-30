@@ -1,11 +1,9 @@
 package protocol
 
 import (
-	"bytes"
 	"encoding/hex"
 	log "github.com/sirupsen/logrus"
 	"math/rand"
-	"sync"
 )
 
 type SecurityState int
@@ -19,7 +17,6 @@ const (
 // SecurityKey implements the algorithm for the session encoding/decoding
 // keys.
 type SecurityKey struct {
-	mu          sync.Mutex
 	State       SecurityState
 	proposedKey []byte
 	securityKey byte
@@ -47,8 +44,6 @@ func (s *SecurityKey) AcceptProposal() {
 // then from this security key a key map is generated, essentially
 // an array of session keys which are rotated through.
 func (s *SecurityKey) Update(packet []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(packet) < 12 {
 		s.keyMap = []byte{} // Clear security keys.
 		s.securityKey = 0x0
@@ -96,8 +91,6 @@ func (s *SecurityKey) Update(packet []byte) {
 // The returned value is XORed with the raw packet from the car before
 // decoding it.
 func (s *SecurityKey) RKey(increment bool) byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.keyMap) == 0 {
 		log.Tracef("r_key=empty")
 		return 0
@@ -117,8 +110,6 @@ func (s *SecurityKey) RKey(increment bool) byte {
 // The returned value is XORed with the raw packet before sending
 // it to the car.
 func (s *SecurityKey) SKey(increment bool) byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if len(s.keyMap) == 0 {
 		log.Tracef("s_key=empty")
 		return 0
@@ -129,23 +120,6 @@ func (s *SecurityKey) SKey(increment bool) byte {
 	}
 	log.Tracef("s_key=%d", s.keyMap[ret])
 	return s.keyMap[ret]
-}
-
-// Resync moves the send-key index to the slot the vehicle says it expects next.
-// A 0xbb response reports the key that the vehicle will use for the next packet.
-func (s *SecurityKey) Resync(expected byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	idx := bytes.IndexByte(s.keyMap, expected)
-	if idx < 0 {
-		log.Warnf("vehicle reported unknown send key 0x%02x; cannot resynchronise", expected)
-		return
-	}
-	if byte(idx) == s.sNum {
-		return
-	}
-	log.Infof("resynchronised send key index from %d to %d", s.sNum, idx)
-	s.sNum = byte(idx)
 }
 
 func XorMessageWith(message []byte, xor byte) []byte {
