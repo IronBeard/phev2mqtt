@@ -173,6 +173,9 @@ func Checksum(message []byte) byte {
 }
 
 func ValidateChecksum(message []byte) bool {
+	if len(message) < 2 {
+		return false
+	}
 	length := int(message[1]) + 2
 	// The length field is one byte and the message length includes two
 	// additional bytes. Reject values that cannot be represented safely by
