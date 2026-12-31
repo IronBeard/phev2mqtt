@@ -248,37 +248,60 @@ func (p *PhevMessage) String() string {
 		p.Type, messageStr[p.Type], p.Length, p.Register, hex.EncodeToString(p.Data))
 }
 
-func NewFromBytes(data []byte, key *SecurityKey) []*PhevMessage {
-	msgs := []*PhevMessage{}
+// incompleteMessage reports whether data begins with a plausible, but incomplete,
+// frame. The protocol uses either of two adjacent XOR values; the third decoded
+// byte (ACK) distinguishes them as 0 or 1.
+func incompleteMessage(data []byte) bool {
+	if len(data) < 4 {
+		return true
+	}
+	for _, xor := range []byte{data[2], data[2] ^ 1} {
+		length := int(data[1]^xor) + 2
+		if length >= 5 && length > len(data) {
+			return true
+		}
+	}
+	return false
+}
 
+// NewFromBytesWithRemainder decodes all complete messages in data and returns
+// any trailing bytes that do not yet form a complete message. Callers reading
+// from a stream must retain remainder and prepend it to the next read.
+func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, []byte) {
+	msgs := []*PhevMessage{}
 	log.Tracef("%%PHEV_DECODE_FROM_BYTES%%: Raw: %s", hex.EncodeToString(data))
-	offset := 0
-	for {
-		dat, xor, rem := ValidateAndDecodeMessage(data[offset:])
+
+	for len(data) >= 4 {
+		dat, xor, rem := ValidateAndDecodeMessage(data)
 		if len(dat) == 0 {
-			offset += 1
-			if offset >= len(data)-6 {
-				break
+			if incompleteMessage(data) {
+				return msgs, data
 			}
+			data = data[1:]
 			continue
 		}
+
 		log.Tracef("%%PHEV_DECODED_FROM_BYTES%%: Raw: %s", hex.EncodeToString(dat))
-		dat = XorMessageWith(dat, xor)
+		xored := append([]byte(nil), data[:len(dat)]...)
 		p := &PhevMessage{}
-		err := p.DecodeFromBytes(dat, key)
-		p.OriginalXored = data[offset : offset+len(dat)]
+		if err := p.DecodeFromBytes(XorMessageWith(dat, xor), key); err != nil {
+			log.Errorf("decode error: %v", err)
+			data = data[1:]
+			continue
+		}
+		p.OriginalXored = xored
 		p.Xor = xor
-		if err != nil {
-			log.Errorf("decode error: %v\n", err)
-			break
-		}
 		msgs = append(msgs, p)
-		if len(rem) < 1 {
-			break
-		}
 		data = rem
-		offset = 0
 	}
+	return msgs, data
+}
+
+// NewFromBytes preserves the original packet-slice API for callers that
+// already provide complete data. Stream readers should use
+// NewFromBytesWithRemainder instead.
+func NewFromBytes(data []byte, key *SecurityKey) []*PhevMessage {
+	msgs, _ := NewFromBytesWithRemainder(data, key)
 	return msgs
 }
 
