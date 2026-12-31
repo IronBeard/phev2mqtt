@@ -3,9 +3,10 @@ package protocol
 import (
 	"bytes"
 	"encoding/hex"
-	"gopkg.in/d4l3k/messagediff.v1"
-	"testing"
 	"fmt"
+	"testing"
+
+	"gopkg.in/d4l3k/messagediff.v1"
 )
 
 func TestDecodeEncodeBytes(t *testing.T) {
