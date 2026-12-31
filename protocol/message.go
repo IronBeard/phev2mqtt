@@ -174,7 +174,7 @@ func (p *PhevMessage) DecodeFromBytes(data []byte, key *SecurityKey) error {
 	}
 	p.OriginalXored = data
 	data, xor, _ := ValidateAndDecodeMessage(data)
-	if len(data) < 4 || len(data) < int(data[1]+2) {
+	if len(data) < 5 || int(data[1])+2 > len(data) || int(data[1])+2 > 255 {
 		return fmt.Errorf("invalid packet length")
 	}
 	p.Type = data[0]
