@@ -161,7 +161,7 @@ func Checksum(message []byte) byte {
 		return 0
 	}
 	length := int(message[1]) + 2
-	if length > len(message) {
+	if length-1 > len(message) {
 		return 0
 	}
 
