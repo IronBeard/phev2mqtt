@@ -74,6 +74,9 @@ func TestValidateChecksum(t *testing.T) {
 		}, {
 			in:   "f60400060304",
 			want: false,
+		}, {
+			in:   "00ff0000",
+			want: false,
 		},
 	}
 
