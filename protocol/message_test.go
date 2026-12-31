@@ -1,9 +1,11 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/hex"
 	"gopkg.in/d4l3k/messagediff.v1"
 	"testing"
+	"fmt"
 )
 
 func TestDecodeEncodeBytes(t *testing.T) {
@@ -118,6 +120,42 @@ func TestDecodeEncodeBytes(t *testing.T) {
 	}
 }
 
+
+
+func TestNewFromBytesWithRemainderFragments(t *testing.T) {
+	wire := mustDecodeHex(t, "f60400060303")
+	for split := 1; split < len(wire); split++ {
+		t.Run(fmt.Sprintf("split_%d", split), func(t *testing.T) {
+			key := &SecurityKey{keyMap: []byte{0, 0}}
+			first, remainder := NewFromBytesWithRemainder(wire[:split], key)
+			if len(first) != 0 {
+				t.Fatalf("first read decoded %d messages, want 0", len(first))
+			}
+			if !bytes.Equal(remainder, wire[:split]) {
+				t.Fatalf("remainder = %x, want %x", remainder, wire[:split])
+			}
+
+			second, remainder := NewFromBytesWithRemainder(append(remainder, wire[split:]...), key)
+			if len(second) != 1 {
+				t.Fatalf("second read decoded %d messages, want 1", len(second))
+			}
+			if len(remainder) != 0 {
+				t.Fatalf("unexpected remainder: %x", remainder)
+			}
+		})
+	}
+}
+
+func TestNewFromBytesWithRemainderCoalescedMessages(t *testing.T) {
+	wire := mustDecodeHex(t, "06f4f0f6f3f306f4f0f6f3f3")
+	messages, remainder := NewFromBytesWithRemainder(wire, &SecurityKey{})
+	if len(messages) != 2 {
+		t.Fatalf("decoded %d messages, want 2", len(messages))
+	}
+	if len(remainder) != 0 {
+		t.Fatalf("unexpected remainder: %x", remainder)
+	}
+}
 
 func TestRekeyRequestEncoding(t *testing.T) {
 	msg := NewRekeyRequestMessage(CmdOutMy18StartResp)
