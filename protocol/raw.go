@@ -157,21 +157,27 @@ func XorMessageWith(message []byte, xor byte) []byte {
 }
 
 func Checksum(message []byte) byte {
-	length := message[1] + 2
+	if len(message) < 2 {
+		return 0
+	}
+	length := int(message[1]) + 2
+	if length > len(message) {
+		return 0
+	}
 
 	b := byte(0)
-	for i := byte(0); ; i++ {
-		if i >= length-1 {
-			break
-		}
-		b = (byte)(message[i] + b)
+	for i := 0; i < length-1; i++ {
+		b += message[i]
 	}
 	return b
 }
 
 func ValidateChecksum(message []byte) bool {
 	length := int(message[1]) + 2
-	if len(message) < length {
+	// The length field is one byte and the message length includes two
+	// additional bytes. Reject values that cannot be represented safely by
+	// the message structure or checksum framing.
+	if length < 5 || length > 255 || len(message) < length {
 		return false
 	}
 	wantSum := message[length-1]
@@ -196,8 +202,11 @@ func ValidateAndDecodeMessage(message []byte) ([]byte, byte, []byte) {
 			return nil, 0, nil
 		}
 	}
-	length := msg[1] + 2
-	if len(message) > int(length) {
+	length := int(msg[1]) + 2
+	if length < 5 || length > len(msg) {
+		return nil, 0, nil
+	}
+	if len(message) > length {
 		return msg[:length], xor, message[length:]
 	}
 	return msg[:length], xor, nil
