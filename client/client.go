@@ -414,7 +414,7 @@ func (c *Client) reader() {
 		c.lastRx = time.Now()
 		log.Tracef("%%PHEV_TCP_RECV_DATA%%: %s", hex.EncodeToString(data[:n]))
 		pending = append(pending, data[:n]...)
-		messages, remainder := protocol.NewFromBytesWithRemainder(pending, c.key)
+		messages, remainder := protocol.NewFromVehicleBytesWithRemainder(pending, c.key)
 		pending = remainder
 		for _, m := range messages {
 			log.Debugf("%%PHEV_TCP_RECV_MSG%%: [%02x] %s", m.Xor, m.ShortForm())
