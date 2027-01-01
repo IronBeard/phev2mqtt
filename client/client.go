@@ -397,6 +397,9 @@ func (c *Client) reader() {
 		}
 		c.lMu.Unlock()
 	}()
+	// TCP reads are arbitrary chunks, not protocol packet boundaries. Retain
+	// any incomplete trailing frame and prepend it to the next read.
+	var pending []byte
 	for {
 		c.conn.(*net.TCPConn).SetReadDeadline(time.Now().Add(30 * time.Second))
 		data := make([]byte, 4096)
@@ -410,7 +413,9 @@ func (c *Client) reader() {
 		}
 		c.lastRx = time.Now()
 		log.Tracef("%%PHEV_TCP_RECV_DATA%%: %s", hex.EncodeToString(data[:n]))
-		messages := protocol.NewFromBytes(data[:n], c.key)
+		pending = append(pending, data[:n]...)
+		messages, remainder := protocol.NewFromBytesWithRemainder(pending, c.key)
+		pending = remainder
 		for _, m := range messages {
 			log.Debugf("%%PHEV_TCP_RECV_MSG%%: [%02x] %s", m.Xor, m.ShortForm())
 			c.lMu.Lock()
