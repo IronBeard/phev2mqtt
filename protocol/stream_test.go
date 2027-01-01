@@ -77,9 +77,9 @@ func TestNewFromBytesWithRemainderCoalescedFrames(t *testing.T) {
 }
 
 func TestStreamSkipsChecksumValidMalformedShortCandidate(t *testing.T) {
-	// This three-byte sequence passes the old checksum routine but cannot
-	// be a protocol frame. It must not be decoded or alter the key state.
-	malformed := []byte{0x99, 0x01, 0x9a}
+	// This five-byte sequence has a valid checksum and plausible length, but
+	// an unknown message type. It must not be decoded or alter key state.
+	malformed := []byte{0x99, 0x03, 0x00, 0x00, 0x9c}
 	frame := testStreamFrame(t)
 	input := append(append([]byte(nil), malformed...), frame...)
 	key := &SecurityKey{}
