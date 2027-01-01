@@ -9,7 +9,7 @@ const maxPacketLength = 257
 
 // NewFromBytesWithRemainder decodes complete protocol frames from data and
 // returns bytes that may form an incomplete frame at the end of the stream.
-// The returned remainder is bounded to maxPacketLength-1 bytes.
+// The returned remainder is bounded to maxPacketLength bytes.
 func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, []byte) {
 	msgs := make([]*PhevMessage, 0)
 	safeDiscard := 0
@@ -36,8 +36,8 @@ func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, [
 	}
 
 	// Anything before the last successfully decoded frame is safe to discard.
-	// Keep at most 256 trailing bytes: the largest frame is 257 bytes, so this
-	// is sufficient to complete any frame split between TCP reads.
+	// Keep enough trailing bytes to complete the largest representable frame
+	// split between TCP reads.
 		keepFrom := len(data) - maxPacketLength
 	if keepFrom < safeDiscard {
 		keepFrom = safeDiscard
