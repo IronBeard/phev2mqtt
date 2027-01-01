@@ -27,6 +27,15 @@ func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, [
 			continue
 		}
 
+		// A valid checksum alone is not sufficient to establish a frame
+		// boundary. Random payload bytes can produce short checksum-valid
+		// sequences; reject impossible lengths and unknown message types
+		// before DecodeFromBytes can mutate the rolling security-key state.
+		if !isProtocolFrame(dat) {
+			offset++
+			continue
+		}
+
 		p := &PhevMessage{}
 		if err := p.DecodeFromBytes(XorMessageWith(dat, xor), key); err != nil {
 			logDecodeError(err, data[offset:])
@@ -54,6 +63,25 @@ func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, [
 		return msgs, nil
 	}
 	return msgs, append([]byte(nil), data[keepFrom:]...)
+}
+
+// isProtocolFrame validates the framing properties that can be checked
+// without changing protocol state.
+func isProtocolFrame(data []byte) bool {
+	if len(data) < 5 || int(data[1])+2 != len(data) {
+		return false
+	}
+	switch data[0] {
+	case CmdOutPingReq, CmdInPingResp, CmdOutSend, CmdInResp,
+		CmdInMy24StartReq, CmdOutMy24StartResp,
+		CmdInMy18StartReq, CmdOutMy18StartResp,
+		CmdInMy14StartReq, CmdOutMy14StartResp,
+		CmdInBadEncoding, CmdInDecodeFailure,
+		CmdInStartResp, CmdOutStartSendMy18, CmdInUnkn4:
+		return true
+	default:
+		return false
+	}
 }
 
 // isIncompleteFrame recognises a known protocol message whose header is
