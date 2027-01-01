@@ -12,6 +12,17 @@ const maxPacketLength = 257
 // stream. An incomplete, plausible frame is retained from its first byte;
 // bytes inside that frame must never be scanned as independent frame starts.
 func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, []byte) {
+	return newFromBytesWithRemainder(data, key, isProtocolFrame, isKnownProtocolType)
+}
+
+// NewFromVehicleBytesWithRemainder parses frames received by the client from
+// the vehicle. It excludes client-to-vehicle message types before decoding,
+// because DecodeFromBytes updates rolling-key state for some message types.
+func NewFromVehicleBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, []byte) {
+	return newFromBytesWithRemainder(data, key, isVehicleToClientFrame, isVehicleToClientType)
+}
+
+func newFromBytesWithRemainder(data []byte, key *SecurityKey, validFrame func([]byte) bool, validType func(byte) bool) ([]*PhevMessage, []byte) {
 	msgs := make([]*PhevMessage, 0)
 	safeDiscard := 0
 	incompleteAt := -1
@@ -19,7 +30,7 @@ func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, [
 	for offset := 0; offset < len(data); {
 		dat, xor, _ := ValidateAndDecodeMessage(data[offset:])
 		if len(dat) == 0 {
-			if isIncompleteFrame(data[offset:]) {
+			if isIncompleteFrame(data[offset:], validType) {
 				incompleteAt = offset
 				break
 			}
@@ -31,7 +42,7 @@ func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, [
 		// boundary. Random payload bytes can produce short checksum-valid
 		// sequences; reject impossible lengths and unknown message types
 		// before DecodeFromBytes can mutate the rolling security-key state.
-		if !isProtocolFrame(dat) {
+		if !validFrame(dat) {
 			offset++
 			continue
 		}
@@ -71,7 +82,11 @@ func isProtocolFrame(data []byte) bool {
 	if len(data) < 5 || int(data[1])+2 != len(data) {
 		return false
 	}
-	switch data[0] {
+	return isKnownProtocolType(data[0])
+}
+
+func isKnownProtocolType(typ byte) bool {
+	switch typ {
 	case CmdOutPingReq, CmdInPingResp, CmdOutSend, CmdInResp,
 		CmdInMy24StartReq, CmdOutMy24StartResp,
 		CmdInMy18StartReq, CmdOutMy18StartResp,
@@ -84,26 +99,30 @@ func isProtocolFrame(data []byte) bool {
 	}
 }
 
-// isIncompleteFrame recognises a known protocol message whose header is
-// present but whose declared body has not all arrived yet. The third wire
-// byte is the XOR value, so it also lets us recover the decoded type/length.
-func isIncompleteFrame(data []byte) bool {
+func isVehicleToClientType(typ byte) bool {
+	switch typ {
+	case CmdInPingResp, CmdInResp,
+		CmdInMy24StartReq, CmdInMy18StartReq, CmdInMy14StartReq,
+		CmdInBadEncoding, CmdInDecodeFailure, CmdInStartResp, CmdInUnkn4:
+		return true
+	default:
+		return false
+	}
+}
+
+func isVehicleToClientFrame(data []byte) bool {
+	return isProtocolFrame(data) && isVehicleToClientType(data[0])
+}
+
+func isIncompleteFrame(data []byte, validType func(byte) bool) bool {
 	if len(data) < 3 {
 		return false
 	}
 	xor := data[2]
 	typ := data[0] ^ xor
-	switch typ {
-	case CmdOutPingReq, CmdInPingResp, CmdOutSend, CmdInResp,
-		CmdInMy24StartReq, CmdOutMy24StartResp,
-		CmdInMy18StartReq, CmdOutMy18StartResp,
-		CmdInMy14StartReq, CmdOutMy14StartResp,
-		CmdInBadEncoding, CmdInDecodeFailure,
-		CmdInStartResp, CmdOutStartSendMy18, CmdInUnkn4:
-	default:
+	if !validType(typ) {
 		return false
 	}
-
 	frameLength := int(data[1]^xor) + 2
 	return frameLength >= 5 && frameLength <= maxPacketLength && len(data) < frameLength
 }
