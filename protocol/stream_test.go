@@ -41,7 +41,6 @@ func TestNewFromBytesWithRemainderSplitFrame(t *testing.T) {
 
 func TestNewFromBytesWithRemainderPreservesIncompleteFrameBoundary(t *testing.T) {
 	frame := testStreamFrame(t)
-	// Prefix junk forces the parser to scan before finding the partial frame.
 	firstRead := append([]byte{0xaa, 0xbb}, frame[:4]...)
 	msgs, remainder := NewFromBytesWithRemainder(firstRead, &SecurityKey{})
 	if len(msgs) != 0 {
@@ -51,7 +50,6 @@ func TestNewFromBytesWithRemainderPreservesIncompleteFrameBoundary(t *testing.T)
 		t.Fatalf("remainder %x, want incomplete frame %x", remainder, frame[:4])
 	}
 
-	// The remainder must be completed before any following frame is parsed.
 	secondRead := append(append([]byte(nil), remainder...), frame[4:]...)
 	secondRead = append(secondRead, frame...)
 	msgs, remainder = NewFromBytesWithRemainder(secondRead, &SecurityKey{})
@@ -75,5 +73,25 @@ func TestNewFromBytesWithRemainderCoalescedFrames(t *testing.T) {
 	}
 	if !bytes.Equal(msgs[0].Original, msgs[1].Original) {
 		t.Fatalf("decoded frames differ: %x != %x", msgs[0].Original, msgs[1].Original)
+	}
+}
+
+func TestStreamSkipsChecksumValidMalformedShortCandidate(t *testing.T) {
+	// This three-byte sequence passes the old checksum routine but cannot
+	// be a protocol frame. It must not be decoded or alter the key state.
+	malformed := []byte{0x99, 0x01, 0x9a}
+	frame := testStreamFrame(t)
+	input := append(append([]byte(nil), malformed...), frame...)
+	key := &SecurityKey{}
+
+	msgs, remainder := NewFromBytesWithRemainder(input, key)
+	if len(msgs) != 1 || msgs[0].Type != CmdOutSend {
+		t.Fatalf("decoded messages %#v, want one 0xf6 frame", msgs)
+	}
+	if len(remainder) != 0 {
+		t.Fatalf("unexpected remainder %x", remainder)
+	}
+	if key.rNum != 0 || key.sNum != 0 {
+		t.Fatalf("malformed candidate changed key indices: send=%d receive=%d", key.sNum, key.rNum)
 	}
 }
