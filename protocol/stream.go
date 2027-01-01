@@ -1,6 +1,9 @@
 package protocol
 
-import "encoding/hex"
+import (
+	"encoding/hex"
+	log "github.com/sirupsen/logrus"
+)
 
 const maxPacketLength = 257
 
@@ -35,7 +38,7 @@ func NewFromBytesWithRemainder(data []byte, key *SecurityKey) ([]*PhevMessage, [
 	// Anything before the last successfully decoded frame is safe to discard.
 	// Keep at most 256 trailing bytes: the largest frame is 257 bytes, so this
 	// is sufficient to complete any frame split between TCP reads.
-		keepFrom := len(data) - (maxPacketLength - 1)
+		keepFrom := len(data) - maxPacketLength
 	if keepFrom < safeDiscard {
 		keepFrom = safeDiscard
 	}
