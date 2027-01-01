@@ -44,20 +44,19 @@ func (s *SecurityKey) AcceptProposal() {
 // Generate the security keys from the 0x5e/0x4e initialisation
 // packets. The payload for these packets runs through the below
 // algorithm which initially generates a security key from the data,
-// then from this security key a key map is generated, essentially
-// an array of session keys which are rotated through.
+// then from this security key a key map is generated, essentially an
+// array of session keys which are rotated through.
 func (s *SecurityKey) Update(packet []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(packet) < 12 {
-		s.keyMap = []byte{} // Clear security keys.
+		s.keyMap = []byte{}
 		s.securityKey = 0x0
 		s.sNum = 0
 		s.rNum = 0
 		log.Debugf("%%PHEV_SEC_KEY_CLEAR%% Cleared security key")
 		return
 	}
-	// Calculate security key from provided packet.
 	result := (packet[4] & 0x8) >> 3
 	result |= (packet[5] & 0x8) >> 2
 	result |= (packet[6] & 0x8) >> 1
@@ -67,34 +66,24 @@ func (s *SecurityKey) Update(packet []byte) {
 	result |= (packet[10] & 0x8) << 3
 	result |= (packet[11] & 0x8) << 4
 	s.securityKey = byte(result)
-	// From this key, generate the key map.
-	s_key := int(s.securityKey)
 	s.keyMap = make([]byte, 256)
-	for i := 0; i < len(s.keyMap); i++ {
+	for i := range s.keyMap {
 		s.keyMap[i] = byte(i)
 	}
-
 	index := 0
 	for i := 0; i < 256; i++ {
 		index += int(s.keyMap[i])
-		index += s_key
+		index += int(s.securityKey)
 		index %= 256
 		temp := s.keyMap[i]
 		s.keyMap[i] = s.keyMap[index]
 		s.keyMap[index] = temp
 	}
-	// Reset the keymap send/receive indices.
 	s.sNum = 0
 	s.rNum = 0
 	log.Debugf("%%PHEV_SEC_KEY_UPDATE%% Updated security key")
 }
 
-// Fetch and optionally increment the index for the received
-// key (sent from the car). The key is incremented after a packet
-// of type 0x6f is sent from the car. Otherwise the same key index
-// is used.
-// The returned value is XORed with the raw packet from the car before
-// decoding it.
 func (s *SecurityKey) RKey(increment bool) byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -110,12 +99,6 @@ func (s *SecurityKey) RKey(increment bool) byte {
 	return s.keyMap[ret]
 }
 
-// Fetch and optionally increment the index for the send
-// key (sent to the car). The key is incremented after a packet
-// of type 0xf6 is sent to the car. Otherwise the same key index
-// is used.
-// The returned value is XORed with the raw packet before sending
-// it to the car.
 func (s *SecurityKey) SKey(increment bool) byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -132,7 +115,6 @@ func (s *SecurityKey) SKey(increment bool) byte {
 }
 
 // Resync moves the send-key index to the slot the vehicle says it expects next.
-// A 0xbb response reports the key that the vehicle will use for the next packet.
 func (s *SecurityKey) Resync(expected byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -158,24 +140,25 @@ func XorMessageWith(message []byte, xor byte) []byte {
 
 func Checksum(message []byte) byte {
 	length := message[1] + 2
-
 	b := byte(0)
 	for i := byte(0); ; i++ {
 		if i >= length-1 {
 			break
 		}
-		b = (byte)(message[i] + b)
+		b += message[i]
 	}
 	return b
 }
 
 func ValidateChecksum(message []byte) bool {
 	length := int(message[1]) + 2
-	if len(message) < length {
+	// Every protocol frame has at least type, length, ack, register and
+	// checksum bytes. Reject malformed short candidates before checksum
+	// validation so stream resynchronisation cannot accept them as frames.
+	if length < 5 || len(message) < length {
 		return false
 	}
 	wantSum := message[length-1]
-
 	return Checksum(message) == wantSum
 }
 
