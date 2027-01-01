@@ -110,7 +110,7 @@ func TestVehicleStreamRejectsClientSendFrameWithoutAdvancingSendKey(t *testing.T
 		t.Fatal(err)
 	}
 	input := append(append([]byte(nil), outbound...), inbound...)
-	key := &SecurityKey{}
+	key := &SecurityKey{keyMap: []byte{0x00}}
 
 	msgs, remainder := NewFromVehicleBytesWithRemainder(input, key)
 	if len(msgs) != 1 || msgs[0].Type != CmdInResp {
