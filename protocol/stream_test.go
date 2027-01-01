@@ -95,3 +95,34 @@ func TestStreamSkipsChecksumValidMalformedShortCandidate(t *testing.T) {
 		t.Fatalf("malformed candidate changed key indices: send=%d receive=%d", key.sNum, key.rNum)
 	}
 }
+
+
+func TestVehicleStreamRejectsClientSendFrameWithoutAdvancingSendKey(t *testing.T) {
+	// A 0xf6 frame is valid protocol framing, but it can never be sent by
+	// the vehicle. Accepting it here would incorrectly advance the client's
+	// outbound rolling key while scanning a damaged or misaligned stream.
+	outbound := (&PhevMessage{
+		Type: CmdOutSend, Ack: Request, Register: 0x06, Data: []byte{0x03},
+	}).EncodeToBytes(&SecurityKey{})
+
+	inbound, err := hex.DecodeString("d8b2b7a9b7b725")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := append(append([]byte(nil), outbound...), inbound...)
+	key := &SecurityKey{}
+
+	msgs, remainder := NewFromVehicleBytesWithRemainder(input, key)
+	if len(msgs) != 1 || msgs[0].Type != CmdInResp {
+		t.Fatalf("decoded messages %#v, want one vehicle register response", msgs)
+	}
+	if len(remainder) != 0 {
+		t.Fatalf("unexpected remainder %x", remainder)
+	}
+	if key.sNum != 0 {
+		t.Fatalf("outbound send key advanced to %d while parsing vehicle data", key.sNum)
+	}
+	if key.rNum != 1 {
+		t.Fatalf("receive key index = %d, want 1", key.rNum)
+	}
+}
