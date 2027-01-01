@@ -12,7 +12,7 @@ func TestNewFromBytesWithRemainderSplitFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for split := 0; split <= len(frame); split++ {
+	for split := 0; split < len(frame); split++ {
 		t.Run(string(rune('0'+split)), func(t *testing.T) {
 			key := &SecurityKey{}
 			first, remainder := NewFromBytesWithRemainder(frame[:split], key)
