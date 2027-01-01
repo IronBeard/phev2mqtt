@@ -134,7 +134,7 @@ func TestBadEncodingResyncUsesExpectedKey(t *testing.T) {
 
 	// The two-byte form is [unknown, expected key]. The first byte
 	// must not be mistaken for the vehicle's expected send key.
-	data := []byte{CmdInBadEncoding, 0x06, Ack, 0x22, 0x33, 0x00}
+	data := []byte{CmdInBadEncoding, 0x05, Ack, 0x22, 0x33, 0x00}
 	data[len(data)-1] = Checksum(data[:len(data)-1])
 	msg := &PhevMessage{}
 	if err := msg.DecodeFromBytes(data, key); err != nil {
@@ -151,7 +151,7 @@ func TestBadEncodingResyncSupportsLegacySingleByte(t *testing.T) {
 		key.keyMap[i] = byte(i)
 	}
 
-	data := []byte{CmdInBadEncoding, 0x05, Ack, 0x44, 0x00}
+	data := []byte{CmdInBadEncoding, 0x04, Ack, 0x44, 0x00}
 	data[len(data)-1] = Checksum(data[:len(data)-1])
 	msg := &PhevMessage{}
 	if err := msg.DecodeFromBytes(data, key); err != nil {
