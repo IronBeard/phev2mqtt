@@ -195,7 +195,12 @@ func (p *PhevMessage) DecodeFromBytes(data []byte, key *SecurityKey) error {
 			log.Debugf("received vehicle rekey acknowledgement (type 0x%02x)", p.Type)
 		}
 	case CmdInBadEncoding:
-		if len(p.Data) > 0 {
+		// MY18 bad-encoding packets carry an unknown byte followed by
+		// the send-key value expected by the vehicle. Older captures use
+		// the one-byte form, where that byte is the expected key.
+		if len(p.Data) > 1 {
+			key.Resync(p.Data[1])
+		} else if len(p.Data) == 1 {
 			key.Resync(p.Data[0])
 		}
 	case CmdInResp:
