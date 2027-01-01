@@ -125,3 +125,40 @@ func TestRekeyRequestEncoding(t *testing.T) {
 		t.Fatalf("EncodeToBytes() = %s, want %s", got, want)
 	}
 }
+
+func TestBadEncodingResyncUsesExpectedKey(t *testing.T) {
+	key := &SecurityKey{keyMap: make([]byte, 256)}
+	for i := range key.keyMap {
+		key.keyMap[i] = byte(i)
+	}
+
+	// The two-byte form is [unknown, expected key]. The first byte
+	// must not be mistaken for the vehicle's expected send key.
+	data := []byte{CmdInBadEncoding, 0x06, Ack, 0x22, 0x33, 0x00}
+	data[len(data)-1] = Checksum(data[:len(data)-1])
+	msg := &PhevMessage{}
+	if err := msg.DecodeFromBytes(data, key); err != nil {
+		t.Fatalf("DecodeFromBytes() error = %v", err)
+	}
+	if got, want := key.sNum, byte(0x33); got != want {
+		t.Fatalf("send key index = 0x%02x, want 0x%02x", got, want)
+	}
+}
+
+func TestBadEncodingResyncSupportsLegacySingleByte(t *testing.T) {
+	key := &SecurityKey{keyMap: make([]byte, 256)}
+	for i := range key.keyMap {
+		key.keyMap[i] = byte(i)
+	}
+
+	data := []byte{CmdInBadEncoding, 0x05, Ack, 0x44, 0x00}
+	data[len(data)-1] = Checksum(data[:len(data)-1])
+	msg := &PhevMessage{}
+	if err := msg.DecodeFromBytes(data, key); err != nil {
+		t.Fatalf("DecodeFromBytes() error = %v", err)
+	}
+	if got, want := key.sNum, byte(0x44); got != want {
+		t.Fatalf("send key index = 0x%02x, want 0x%02x", got, want)
+	}
+}
+
