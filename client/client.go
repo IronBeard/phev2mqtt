@@ -230,21 +230,19 @@ func (c *Client) Start() error {
 
 // SetRegister sets a register on the car.
 func (c *Client) SetRegister(register byte, value []byte) error {
-	setRegister := func(xor byte) error {
+	setRegister := func() error {
 		return c.SendMessage(&protocol.PhevMessage{
 			Type:     protocol.CmdOutSend,
 			Ack:      protocol.Request,
 			Register: register,
 			Data:     value,
-			Xor:      xor,
 		})
 	}
-	xor := byte(0)
 	timer := time.After(10 * time.Second)
 	l := c.AddListener()
 	defer c.RemoveListener(l)
 SETREG:
-	if err := setRegister(xor); err != nil {
+	if err := setRegister(); err != nil {
 		return err
 	}
 	for {
@@ -258,7 +256,8 @@ SETREG:
 				return fmt.Errorf("listener channel closed")
 			}
 			if msg.Type == protocol.CmdInBadEncoding {
-				xor = msg.Data[0]
+				// The reader has already resynchronised the send key.
+				// Retry through the writer using that current key.
 				goto SETREG
 			}
 			if msg.Type == protocol.CmdInResp && msg.Ack == protocol.Ack && msg.Register == register {
