@@ -91,7 +91,8 @@ type Client struct {
 	lastRx  time.Time
 	started chan struct{}
 
-	key *protocol.SecurityKey
+	key   *protocol.SecurityKey
+	keyMu sync.Mutex // Serialises inbound key resynchronisation with outbound key selection and writes.
 
 	// Keep track of the model year so we can use the correct registers
 	ModelYear ModelYear
@@ -414,7 +415,11 @@ func (c *Client) reader() {
 		c.lastRx = time.Now()
 		log.Tracef("%%PHEV_TCP_RECV_DATA%%: %s", hex.EncodeToString(data[:n]))
 		pending = append(pending, data[:n]...)
+		// A 0xbb response can resynchronise the send-key index. Keep that
+		// update ordered against the writer's collision check and TCP write.
+		c.keyMu.Lock()
 		messages, remainder := protocol.NewFromVehicleBytesWithRemainder(pending, c.key)
+		c.keyMu.Unlock()
 		pending = remainder
 		for _, m := range messages {
 			log.Debugf("%%PHEV_TCP_RECV_MSG%%: [%02x] %s", m.Xor, m.ShortForm())
@@ -454,14 +459,22 @@ func (c *Client) writer() {
 	for {
 		for rekeyDeadline == nil && len(queue) > 0 {
 			msg := queue[0]
-			if !rekeyFailed && c.collides(msg.Type, startResponse) {
+			// Keep the key used for the collision check stable until the
+			// corresponding frame has been encoded and written. The reader
+			// takes the same lock before applying a vehicle 0xbb resync.
+			c.keyMu.Lock()
+			collision := !rekeyFailed && c.collides(msg.Type, startResponse)
+			if collision {
+				c.keyMu.Unlock()
 				if err := rekey(fmt.Sprintf("queued 0x%02x message would collide", msg.Type)); err != nil {
 					log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
 					return
 				}
 				break
 			}
-			if err := c.write(msg); err != nil {
+			err := c.write(msg)
+			c.keyMu.Unlock()
+			if err != nil {
 				log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
 				return
 			}
@@ -469,13 +482,19 @@ func (c *Client) writer() {
 		}
 
 		if rekeyDeadline == nil && !rekeyFailed {
+			c.keyMu.Lock()
+			collisionType := byte(0)
 			for _, typ := range replyTypes {
 				if c.collides(typ, startResponse) {
-					if err := rekey(fmt.Sprintf("next 0x%02x reply would collide", typ)); err != nil {
-						log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
-						return
-					}
+					collisionType = typ
 					break
+				}
+			}
+			c.keyMu.Unlock()
+			if collisionType != 0 {
+				if err := rekey(fmt.Sprintf("next 0x%02x reply would collide", collisionType)); err != nil {
+					log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
+					return
 				}
 			}
 		}
