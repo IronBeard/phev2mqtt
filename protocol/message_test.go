@@ -117,3 +117,11 @@ func TestDecodeEncodeBytes(t *testing.T) {
 		})
 	}
 }
+
+
+func TestRekeyRequestEncoding(t *testing.T) {
+	msg := NewRekeyRequestMessage(CmdOutMy18StartResp)
+	if got, want := hex.EncodeToString(msg.EncodeToBytes(&SecurityKey{})), "e504000100ea"; got != want {
+		t.Fatalf("EncodeToBytes() = %s, want %s", got, want)
+	}
+}

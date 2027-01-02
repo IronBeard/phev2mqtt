@@ -91,7 +91,8 @@ type Client struct {
 	lastRx  time.Time
 	started chan struct{}
 
-	key *protocol.SecurityKey
+	key   *protocol.SecurityKey
+	keyMu sync.Mutex // Serialises inbound key resynchronisation with outbound key selection and writes.
 
 	// Keep track of the model year so we can use the correct registers
 	ModelYear ModelYear
@@ -195,9 +196,12 @@ func (c *Client) Connect() error {
 	}
 	log.Info("%PHEV_TCP_CONNECTED%")
 	c.conn = conn
+	// Register the manager listener before the reader starts so the initial
+	// vehicle handshake cannot arrive before the listener exists.
+	managerListener := c.AddListener()
 	go c.reader()
 	go c.writer()
-	go c.manage()
+	go c.manage(managerListener)
 	go c.pinger()
 
 	return nil
@@ -303,11 +307,19 @@ func (c *Client) pinger() {
 	}
 }
 
+// signalStarted notifies Start without blocking if a later rekey occurs after startup.
+func (c *Client) signalStarted() {
+	select {
+	case c.started <- struct{}{}:
+	default:
+	}
+}
+
 // manages the connection, handling control messages.
-func (c *Client) manage() {
+func (c *Client) manage(ml *Listener) {
 	defer close(c.started)
 	defer log.Debug("%PHEV_MANAGER_END%%")
-	ml := c.AddListener()
+	defer c.RemoveListener(ml)
 	defer ml.Stop()
 	for m := range ml.C {
 		switch m.Type {
@@ -320,6 +332,11 @@ func (c *Client) manage() {
 				return
 			}
 		case protocol.CmdInMy24StartReq:
+			if m.Ack != protocol.Request {
+				log.Debugf("vehicle acknowledged rekey request (type 0x%02x)", m.Type)
+				break
+			}
+			log.Debug("vehicle sent fresh MY24 security initialisation")
 			c.ModelYear = ModelYear24
 			if err := c.SendMessage(&protocol.PhevMessage{
 				Type:     protocol.CmdOutMy24StartResp,
@@ -331,8 +348,12 @@ func (c *Client) manage() {
 				return
 			}
 			log.Debug("%%PHEV_START24_RECV%%")
-			c.started <- struct{}{}
+			c.signalStarted()
 		case protocol.CmdInMy18StartReq:
+			if m.Ack != protocol.Request {
+				break // Vehicle acknowledging a rekey request.
+			}
+			log.Debug("vehicle sent fresh MY18 security initialisation")
 			c.ModelYear = ModelYear18
 			if err := c.SendMessage(&protocol.PhevMessage{
 				Type:     protocol.CmdOutMy18StartResp,
@@ -344,8 +365,12 @@ func (c *Client) manage() {
 				return
 			}
 			log.Debug("%%PHEV_START18_RECV%%")
-			c.started <- struct{}{}
+			c.signalStarted()
 		case protocol.CmdInMy14StartReq:
+			if m.Ack != protocol.Request {
+				break // Vehicle acknowledging a rekey request.
+			}
+			log.Debug("vehicle sent fresh MY14 security initialisation")
 			c.ModelYear = ModelYear14
 			if err := c.SendMessage(&protocol.PhevMessage{
 				Type:     protocol.CmdOutMy14StartResp,
@@ -357,7 +382,7 @@ func (c *Client) manage() {
 				return
 			}
 			log.Debug("%%PHEV_START14_RECV%%")
-			c.started <- struct{}{}
+			c.signalStarted()
 		}
 	}
 }
@@ -373,6 +398,9 @@ func (c *Client) reader() {
 		}
 		c.lMu.Unlock()
 	}()
+	// TCP reads are arbitrary chunks, not protocol packet boundaries. Retain
+	// any incomplete trailing frame and prepend it to the next read.
+	var pending []byte
 	for {
 		c.conn.(*net.TCPConn).SetReadDeadline(time.Now().Add(30 * time.Second))
 		data := make([]byte, 4096)
@@ -386,7 +414,13 @@ func (c *Client) reader() {
 		}
 		c.lastRx = time.Now()
 		log.Tracef("%%PHEV_TCP_RECV_DATA%%: %s", hex.EncodeToString(data[:n]))
-		messages := protocol.NewFromBytes(data[:n], c.key)
+		pending = append(pending, data[:n]...)
+		// A 0xbb response can resynchronise the send-key index. Keep that
+		// update ordered against the writer's collision check and TCP write.
+		c.keyMu.Lock()
+		messages, remainder := protocol.NewFromVehicleBytesWithRemainder(pending, c.key)
+		c.keyMu.Unlock()
+		pending = remainder
 		for _, m := range messages {
 			log.Debugf("%%PHEV_TCP_RECV_MSG%%: [%02x] %s", m.Xor, m.ShortForm())
 			c.lMu.Lock()
@@ -403,31 +437,113 @@ func (c *Client) reader() {
 	}
 }
 
+// These are the encrypted message types sent in response to the vehicle.
+var replyTypes = []byte{protocol.CmdOutSend, protocol.CmdOutPingReq}
+
+var rekeyTimeout = 2 * time.Second
+
 func (c *Client) writer() {
+	defer c.Close()
+
+	var queue []*protocol.PhevMessage
+	var rekeyDeadline <-chan time.Time
+	var startResponse byte
+	rekeyFailed := false
+
+	rekey := func(reason string) error {
+		log.WithField("reason", reason).Debug("requesting vehicle rekey")
+		rekeyDeadline = time.After(rekeyTimeout)
+		return c.write(protocol.NewRekeyRequestMessage(startResponse))
+	}
+
 	for {
+		for rekeyDeadline == nil && len(queue) > 0 {
+			msg := queue[0]
+			// Keep the key used for the collision check stable until the
+			// corresponding frame has been encoded and written. The reader
+			// takes the same lock before applying a vehicle 0xbb resync.
+			c.keyMu.Lock()
+			collision := !rekeyFailed && c.collides(msg.Type, startResponse)
+			if collision {
+				c.keyMu.Unlock()
+				if err := rekey(fmt.Sprintf("queued 0x%02x message would collide", msg.Type)); err != nil {
+					log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
+					return
+				}
+				break
+			}
+			err := c.write(msg)
+			c.keyMu.Unlock()
+			if err != nil {
+				log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
+				return
+			}
+			queue = queue[1:]
+		}
+
+		if rekeyDeadline == nil && !rekeyFailed {
+			c.keyMu.Lock()
+			collisionType := byte(0)
+			for _, typ := range replyTypes {
+				if c.collides(typ, startResponse) {
+					collisionType = typ
+					break
+				}
+			}
+			c.keyMu.Unlock()
+			if collisionType != 0 {
+				if err := rekey(fmt.Sprintf("next 0x%02x reply would collide", collisionType)); err != nil {
+					log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
+					return
+				}
+			}
+		}
+
 		select {
 		case <-c.done:
 			log.Debug("%PHEV_TCP_WRITER_CLOSE%")
 			return
+		case <-rekeyDeadline:
+			log.Debug("rekey handshake timed out; enabling bad-encoding resynchronisation")
+			rekeyDeadline = nil
+			rekeyFailed = true
 		case msg, ok := <-c.Send:
 			if !ok {
 				log.Debug("%PHEV_TCP_WRITER_CLOSE%")
-				c.Close()
 				return
 			}
-			msg.Xor = 0
-			data := msg.EncodeToBytes(c.key)
-			log.Debugf("%%PHEV_TCP_SEND_MSG%%: [%02x] %s", msg.Xor, msg.ShortForm())
-			log.Tracef("%%PHEV_TCP_SEND_DATA%%: %s", hex.EncodeToString(data))
-			c.conn.(*net.TCPConn).SetWriteDeadline(time.Now().Add(15 * time.Second))
-			if _, err := c.conn.Write(data); err != nil {
-				if !c.isClosed() {
+			switch msg.Type {
+			case protocol.CmdOutMy24StartResp, protocol.CmdOutMy18StartResp, protocol.CmdOutMy14StartResp:
+				if err := c.write(msg); err != nil {
 					log.Errorf("%%PHEV_TCP_WRITER_ERROR%%: %v", err)
+					return
 				}
-				log.Debug("%PHEV_TCP_WRITER_CLOSE%")
-				c.Close()
-				return
+				startResponse = msg.Type
+				log.Debugf("sent vehicle start response 0x%02x; rekey handshake complete", msg.Type)
+				rekeyDeadline = nil
+				rekeyFailed = false
+			default:
+				queue = append(queue, msg)
 			}
 		}
 	}
+}
+
+// collides reports whether encrypting typ with the current send key would make
+// its first byte look like an unencrypted vehicle start-response packet.
+func (c *Client) collides(typ, startResponse byte) bool {
+	if startResponse == 0 {
+		return false
+	}
+	return typ^c.key.SKey(false) == startResponse
+}
+
+func (c *Client) write(msg *protocol.PhevMessage) error {
+	msg.Xor = 0
+	data := msg.EncodeToBytes(c.key)
+	log.Debugf("%%PHEV_TCP_SEND_MSG%%: [%02x] %s", msg.Xor, msg.ShortForm())
+	log.Tracef("%%PHEV_TCP_SEND_DATA%%: %s", hex.EncodeToString(data))
+	c.conn.(*net.TCPConn).SetWriteDeadline(time.Now().Add(15 * time.Second))
+	_, err := c.conn.Write(data)
+	return err
 }
